@@ -39,7 +39,6 @@ class ParcelSerializer(serializers.ModelSerializer):
             "status",
             "created_at",
         ]
-        # 11-АПТА: "sender" қосылды, ол токеннен алынады
         read_only_fields = ["id", "sender", "status", "created_at"]
         extra_kwargs = {
             "is_declaration_confirmed": {"required": True},
@@ -93,7 +92,8 @@ class TripSerializer(serializers.ModelSerializer):
             "created_at",
             "stops",
         ]
-        read_only_fields = ["id", "status", "created_at"]
+        # 12-АПТА: "courier" қосылды, ол токеннен алынады
+        read_only_fields = ["id", "courier", "status", "created_at"]
 
     def validate_free_capacity_kg(self, value):
         if value <= 0:

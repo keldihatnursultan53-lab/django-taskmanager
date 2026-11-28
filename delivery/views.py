@@ -1,18 +1,25 @@
 from django.shortcuts import get_object_or_404
 from rest_framework import generics
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticatedOrReadOnly  # 11-АПТА
+from rest_framework.permissions import IsAuthenticatedOrReadOnly
 
 from .models import City, Parcel, Trip, TripStop
+from .permissions import IsOwnerOrAdmin, ParcelOpenOrAdmin, TripStopOwnerOrAdmin  # 12-АПТА
 from .serializers import CitySerializer, ParcelSerializer, TripSerializer, TripStopSerializer
 
 
 class ParcelListCreateView(generics.ListCreateAPIView):
     queryset = Parcel.objects.all()
     serializer_class = ParcelSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]  # 11-АПТА
+    permission_classes = [IsAuthenticatedOrReadOnly]
 
-    # 11-АПТА: жолдама жасалғанда жіберуші ретінде токен иесі жазылады
+    # 9-АПТА: сүзу (қайдан, қайда, күй)
+    filterset_fields = ["from_city", "to_city", "status"]
+    # 9-АПТА: іздеу (атауы, мазмұны, алу мекенжайы)
+    search_fields = ["title", "declared_contents", "pickup_address"]
+    # 9-АПТА: сұрыптау (күн, баға, мерзім, салмақ)
+    ordering_fields = ["created_at", "price", "deliver_by", "weight_kg"]
+
     def perform_create(self, serializer):
         serializer.save(sender=self.request.user)
 
@@ -20,7 +27,9 @@ class ParcelListCreateView(generics.ListCreateAPIView):
 class ParcelDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Parcel.objects.all()
     serializer_class = ParcelSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]  # 11-АПТА
+    owner_field = "sender"  # 12-АПТА: жолдама иесі
+    # 12-АПТА: кіру керек, иесі не әкімші, жолдама open күйінде
+    permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrAdmin, ParcelOpenOrAdmin]
 
 
 class CityListView(generics.ListAPIView):
@@ -39,18 +48,27 @@ class CityParcelListView(generics.ListAPIView):
 class TripListCreateView(generics.ListCreateAPIView):
     queryset = Trip.objects.all()
     serializer_class = TripSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]  # 11-АПТА
+    permission_classes = [IsAuthenticatedOrReadOnly]
+
+    # 9-АПТА: сапарларға да сүзу мен сұрыптау
+    filterset_fields = ["from_city", "to_city", "status", "transport"]
+    ordering_fields = ["departure_at", "free_capacity_kg", "created_at"]
+
+    # 12-АПТА: сапар иесі (курьер) токеннен алынады
+    def perform_create(self, serializer):
+        serializer.save(courier=self.request.user)
 
 
 class TripDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Trip.objects.all()
     serializer_class = TripSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]  # 11-АПТА
+    owner_field = "courier"  # 12-АПТА: сапар иесі
+    permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrAdmin]  # 12-АПТА
 
 
 class TripStopListCreateView(generics.ListCreateAPIView):
     serializer_class = TripStopSerializer
-    permission_classes = [IsAuthenticatedOrReadOnly]  # 11-АПТА
+    permission_classes = [IsAuthenticatedOrReadOnly, TripStopOwnerOrAdmin]  # 12-АПТА
 
     def get_trip(self):
         return get_object_or_404(Trip, pk=self.kwargs["pk"])

@@ -1,9 +1,14 @@
-from rest_framework import status
+from django.contrib.auth import get_user_model
+from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from delivery.permissions import IsAdminRole  # 12-АПТА
+
 from .serializers import RegisterSerializer, UserMeSerializer
+
+User = get_user_model()
 
 
 class RegisterView(APIView):
@@ -26,3 +31,10 @@ class MeView(APIView):
 
     def get(self, request):
         return Response(UserMeSerializer(request.user).data, status=status.HTTP_200_OK)
+
+
+# 12-АПТА: пайдаланушылар тізімі, тек әкімшіге
+class UserListView(generics.ListAPIView):
+    queryset = User.objects.all().order_by("id")
+    serializer_class = UserMeSerializer
+    permission_classes = [IsAuthenticated, IsAdminRole]
