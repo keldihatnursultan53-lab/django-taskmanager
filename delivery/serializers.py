@@ -2,6 +2,8 @@ from rest_framework import serializers
 
 from .models import City, Delivery, Offer, Parcel, Trip, TripStop
 
+MAX_WEIGHT_KG = 30
+
 
 class CitySerializer(serializers.ModelSerializer):
     class Meta:
@@ -44,15 +46,37 @@ class ParcelSerializer(serializers.ModelSerializer):
             "is_declaration_confirmed": {"required": True},
         }
 
+    # 13: 1-ереже, салмақ 0-ден үлкен және MAX_WEIGHT_KG-дан аспайды
     def validate_weight_kg(self, value):
-        if value <= 0:
-            raise serializers.ValidationError("Weight must be greater than zero.")
+        if value <= 0 or value > MAX_WEIGHT_KG:
+            raise serializers.ValidationError(f"Салмақ 0-ден үлкен және {MAX_WEIGHT_KG} кг-нан аспауы керек.")
         return value
 
+    # 13: 2-ереже, баға 0-ден үлкен
     def validate_price(self, value):
         if value <= 0:
-            raise serializers.ValidationError("Price must be greater than zero.")
+            raise serializers.ValidationError("Баға 0-ден үлкен болуы керек.")
         return value
+
+    # 13: 3-ереже, тыйым салынған зат жоқ екені расталуы керек
+    def validate_is_declaration_confirmed(self, value):
+        if not value:
+            raise serializers.ValidationError("Тыйым салынған зат жоқ екенін растау керек.")
+        return value
+
+    # 13: 4 және 5-ереже, қалалар әртүрлі, жеткізу мерзімі алу уақытынан кеш
+    def validate(self, attrs):
+        instance = self.instance
+        from_city = attrs.get("from_city", getattr(instance, "from_city", None))
+        to_city = attrs.get("to_city", getattr(instance, "to_city", None))
+        if from_city and to_city and from_city == to_city:
+            raise serializers.ValidationError({"to_city": "Жіберу қаласы мен баратын қала әртүрлі болуы керек."})
+
+        pickup_from = attrs.get("pickup_from", getattr(instance, "pickup_from", None))
+        deliver_by = attrs.get("deliver_by", getattr(instance, "deliver_by", None))
+        if pickup_from and deliver_by and deliver_by <= pickup_from:
+            raise serializers.ValidationError({"deliver_by": "Жеткізу мерзімі алу уақытынан кеш болуы керек."})
+        return attrs
 
 
 class TripStopSerializer(serializers.ModelSerializer):
@@ -107,7 +131,6 @@ class TripSerializer(serializers.ModelSerializer):
         return attrs
 
 
-# 12Б: баға ұсынысы
 class OfferSerializer(serializers.ModelSerializer):
     courier_username = serializers.CharField(source="courier.username", read_only=True)
 
@@ -132,7 +155,6 @@ class OfferSerializer(serializers.ModelSerializer):
         return value
 
 
-# 12Б: жеткізу (тек оқуға арналған, күйді әрекеттер өзгертеді)
 class DeliverySerializer(serializers.ModelSerializer):
     parcel_title = serializers.CharField(source="parcel.title", read_only=True)
     courier_username = serializers.CharField(source="courier.username", read_only=True)
