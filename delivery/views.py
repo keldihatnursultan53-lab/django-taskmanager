@@ -1,11 +1,25 @@
-from django.shortcuts import get_object_or_404
-from rest_framework import generics
-from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticatedOrReadOnly
+from decimal import Decimal
 
-from .models import City, Parcel, Trip, TripStop
-from .permissions import IsOwnerOrAdmin, ParcelOpenOrAdmin, TripStopOwnerOrAdmin  # 12-АПТА
-from .serializers import CitySerializer, ParcelSerializer, TripSerializer, TripStopSerializer
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import generics, status
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import City, Delivery, Offer, Parcel, Trip, TripStop
+from .permissions import IsOwnerOrAdmin, ParcelOpenOrAdmin, TripStopOwnerOrAdmin, is_admin
+from .serializers import (
+    CitySerializer,
+    DeliverySerializer,
+    OfferSerializer,
+    ParcelSerializer,
+    TripSerializer,
+    TripStopSerializer,
+)
 
 
 class ParcelListCreateView(generics.ListCreateAPIView):
@@ -85,3 +99,183 @@ class TripStopListCreateView(generics.ListCreateAPIView):
         if city in (trip.from_city, trip.to_city):
             raise ValidationError({"city": "A stop must differ from the start and end cities of the trip."})
         serializer.save(trip=trip)
+
+
+# ---------------------------------------------------------------------------
+# 12Б: жолдаманы қабылдау, баға ұсыныстары, жеткізу күйлері
+# ---------------------------------------------------------------------------
+
+
+def create_delivery(parcel, courier, agreed_price, offer=None):
+    """Жеткізу жасайды және жолдама күйін assigned қылады."""
+    if parcel.handover_method == Parcel.HandoverMethod.COURIER_PICKUP:
+        pickup_fee = parcel.pickup_fee
+    else:
+        pickup_fee = Decimal("0")
+    delivery = Delivery.objects.create(
+        parcel=parcel,
+        courier=courier,
+        offer=offer,
+        agreed_price=agreed_price,
+        pickup_fee=pickup_fee,
+        total_price=agreed_price + pickup_fee,
+    )
+    parcel.status = Parcel.Status.ASSIGNED
+    parcel.save(update_fields=["status"])
+    return delivery
+
+
+def visible_deliveries(user):
+    """Әкімші бәрін, қалғандар тек өз жеткізулерін көреді (курьер не жіберуші ретінде)."""
+    queryset = Delivery.objects.select_related("parcel").order_by("-accepted_at")
+    if is_admin(user):
+        return queryset
+    return queryset.filter(Q(courier=user) | Q(parcel__sender=user))
+
+
+class ParcelAcceptView(APIView):
+    """Жолдаманы тізімдегі бағамен бірден қабылдау."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            parcel = get_object_or_404(Parcel.objects.select_for_update(), pk=pk)
+            if parcel.sender_id == request.user.id:
+                raise ValidationError({"detail": "Өз жолдамаңызды қабылдай алмайсыз."})
+            if parcel.status != Parcel.Status.OPEN:
+                raise ValidationError({"detail": "Жолдама бос емес: ол бұрын қабылданған."})
+            delivery = create_delivery(parcel, request.user, parcel.price)
+        return Response(DeliverySerializer(delivery).data, status=status.HTTP_201_CREATED)
+
+
+class ParcelOfferListCreateView(generics.ListCreateAPIView):
+    """GET: ұсыныстар тізімі. POST: курьер баға ұсынады."""
+
+    serializer_class = OfferSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_parcel(self):
+        return get_object_or_404(Parcel, pk=self.kwargs["pk"])
+
+    def get_queryset(self):
+        parcel = self.get_parcel()
+        user = self.request.user
+        queryset = Offer.objects.filter(parcel=parcel).order_by("-created_at")
+        if is_admin(user) or parcel.sender_id == user.id:
+            return queryset
+        return queryset.filter(courier=user)  # курьер тек өз ұсынысын көреді
+
+    def perform_create(self, serializer):
+        parcel = self.get_parcel()
+        user = self.request.user
+        if parcel.sender_id == user.id:
+            raise ValidationError({"detail": "Өз жолдамаңызға ұсыныс жасай алмайсыз."})
+        if parcel.status != Parcel.Status.OPEN:
+            raise ValidationError({"detail": "Жолдама бос емес, ұсыныс жасауға болмайды."})
+        if not parcel.allow_offers:
+            raise ValidationError({"detail": "Бұл жолдамада баға ұсынысына рұқсат жоқ."})
+        if Offer.objects.filter(parcel=parcel, courier=user, status=Offer.Status.PENDING).exists():
+            raise ValidationError({"detail": "Бұл жолдамаға сіздің күтіп тұрған ұсынысыңыз бар."})
+        serializer.save(parcel=parcel, courier=user)
+
+
+class OfferAcceptView(APIView):
+    """Жолдама иесі ұсынысты қабылдайды, жеткізу жасалады."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            offer = get_object_or_404(Offer, pk=pk)
+            parcel = Parcel.objects.select_for_update().get(pk=offer.parcel_id)
+            if not (is_admin(request.user) or parcel.sender_id == request.user.id):
+                raise PermissionDenied("Ұсынысты тек жолдама иесі немесе әкімші қабылдай алады.")
+            if offer.status != Offer.Status.PENDING:
+                raise ValidationError({"detail": "Тек күтіп тұрған (pending) ұсынысты қабылдауға болады."})
+            if parcel.status != Parcel.Status.OPEN:
+                raise ValidationError({"detail": "Жолдама бос емес."})
+            now = timezone.now()
+            offer.status = Offer.Status.ACCEPTED
+            offer.responded_at = now
+            offer.save(update_fields=["status", "responded_at"])
+            Offer.objects.filter(parcel=parcel, status=Offer.Status.PENDING).exclude(pk=offer.pk).update(
+                status=Offer.Status.REJECTED, responded_at=now
+            )
+            delivery = create_delivery(parcel, offer.courier, offer.price, offer)
+        return Response(DeliverySerializer(delivery).data, status=status.HTTP_201_CREATED)
+
+
+class OfferRejectView(APIView):
+    """Жолдама иесі ұсынысты қайтарады."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            offer = get_object_or_404(Offer.objects.select_related("parcel"), pk=pk)
+            if not (is_admin(request.user) or offer.parcel.sender_id == request.user.id):
+                raise PermissionDenied("Ұсынысты тек жолдама иесі немесе әкімші қайтара алады.")
+            if offer.status != Offer.Status.PENDING:
+                raise ValidationError({"detail": "Тек күтіп тұрған (pending) ұсынысты қайтаруға болады."})
+            offer.status = Offer.Status.REJECTED
+            offer.responded_at = timezone.now()
+            offer.save(update_fields=["status", "responded_at"])
+        return Response(OfferSerializer(offer).data)
+
+
+class DeliveryListView(generics.ListAPIView):
+    serializer_class = DeliverySerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return visible_deliveries(self.request.user)
+
+
+class DeliveryDetailView(generics.RetrieveAPIView):
+    serializer_class = DeliverySerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return visible_deliveries(self.request.user)
+
+
+class DeliveryStatusView(APIView):
+    """Жеткізу күйін өзгертетін әрекеттердің ортақ негізі."""
+
+    permission_classes = [IsAuthenticated]
+    required_status = None
+    new_status = None
+    new_parcel_status = None
+    time_field = None
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            delivery = get_object_or_404(Delivery.objects.select_related("parcel"), pk=pk)
+            if not (is_admin(request.user) or delivery.courier_id == request.user.id):
+                raise PermissionDenied("Жеткізу күйін тек сол курьер немесе әкімші өзгерте алады.")
+            if delivery.status != self.required_status:
+                raise ValidationError(
+                    {"detail": f"Бұл әрекет үшін жеткізу күйі '{self.required_status}' болуы керек."}
+                )
+            setattr(delivery, self.time_field, timezone.now())
+            delivery.status = self.new_status
+            delivery.save()
+            parcel = delivery.parcel
+            parcel.status = self.new_parcel_status
+            parcel.save(update_fields=["status"])
+        return Response(DeliverySerializer(delivery).data)
+
+
+class DeliveryPickupView(DeliveryStatusView):
+    required_status = Delivery.Status.ACCEPTED
+    new_status = Delivery.Status.PICKED_UP
+    new_parcel_status = Parcel.Status.IN_TRANSIT
+    time_field = "picked_up_at"
+
+
+class DeliveryDeliverView(DeliveryStatusView):
+    required_status = Delivery.Status.PICKED_UP
+    new_status = Delivery.Status.DELIVERED
+    new_parcel_status = Parcel.Status.DELIVERED
+    time_field = "delivered_at"

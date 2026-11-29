@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import City, Parcel, Trip, TripStop
+from .models import City, Delivery, Offer, Parcel, Trip, TripStop
 
 
 class CitySerializer(serializers.ModelSerializer):
@@ -92,7 +92,6 @@ class TripSerializer(serializers.ModelSerializer):
             "created_at",
             "stops",
         ]
-        # 12-АПТА: "courier" қосылды, ол токеннен алынады
         read_only_fields = ["id", "courier", "status", "created_at"]
 
     def validate_free_capacity_kg(self, value):
@@ -106,3 +105,56 @@ class TripSerializer(serializers.ModelSerializer):
         if from_city and to_city and from_city == to_city:
             raise serializers.ValidationError("from_city and to_city must be different.")
         return attrs
+
+
+# 12Б: баға ұсынысы
+class OfferSerializer(serializers.ModelSerializer):
+    courier_username = serializers.CharField(source="courier.username", read_only=True)
+
+    class Meta:
+        model = Offer
+        fields = [
+            "id",
+            "parcel",
+            "courier",
+            "courier_username",
+            "price",
+            "message",
+            "status",
+            "created_at",
+            "responded_at",
+        ]
+        read_only_fields = ["id", "parcel", "courier", "status", "created_at", "responded_at"]
+
+    def validate_price(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Price must be greater than zero.")
+        return value
+
+
+# 12Б: жеткізу (тек оқуға арналған, күйді әрекеттер өзгертеді)
+class DeliverySerializer(serializers.ModelSerializer):
+    parcel_title = serializers.CharField(source="parcel.title", read_only=True)
+    courier_username = serializers.CharField(source="courier.username", read_only=True)
+
+    class Meta:
+        model = Delivery
+        fields = [
+            "id",
+            "parcel",
+            "parcel_title",
+            "courier",
+            "courier_username",
+            "trip",
+            "offer",
+            "agreed_price",
+            "pickup_fee",
+            "total_price",
+            "status",
+            "accepted_at",
+            "picked_up_at",
+            "delivered_at",
+            "confirmed_at",
+            "comment",
+        ]
+        read_only_fields = fields
