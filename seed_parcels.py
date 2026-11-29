@@ -13,8 +13,25 @@ from django.utils import timezone
 from delivery.models import City, Parcel
 
 User = get_user_model()
+
+# Жіберуші: sender1 болса сол, болмаса бірінші пайдаланушы, ол да болмаса жаңа sender1
 sender = User.objects.filter(username="sender1").first() or User.objects.first()
-cities = {city.name: city for city in City.objects.all()}
+if sender is None:
+    sender = User.objects.create_user("sender1", "sender1@example.com", "Sender12345!")
+
+# Қалалар: жоқ болса жасалады
+CITY_REGIONS = {
+    "Aktau": "Mangystau",
+    "Almaty": "Almaty",
+    "Astana": "Akmola",
+    "Shymkent": "Shymkent",
+    "Aktobe": "Aktobe",
+}
+cities = {}
+for city_name, region in CITY_REGIONS.items():
+    city, _ = City.objects.get_or_create(name=city_name, defaults={"region": region})
+    cities[city_name] = city
+
 now = timezone.now()
 
 ROWS = [

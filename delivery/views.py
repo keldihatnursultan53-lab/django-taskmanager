@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnl
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .filters import ParcelFilter  # A
 from .models import City, Delivery, Offer, Parcel, Trip, TripStop
 from .permissions import IsOwnerOrAdmin, ParcelOpenOrAdmin, TripStopOwnerOrAdmin, is_admin
 from .serializers import (
@@ -27,12 +28,12 @@ class ParcelListCreateView(generics.ListCreateAPIView):
     serializer_class = ParcelSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
 
-    # 9-АПТА: сүзу (қайдан, қайда, күй)
-    filterset_fields = ["from_city", "to_city", "status"]
+    # A: 9-апта сүзгілері (қала, күй, өлшем, тапсыру тәсілі, баға және салмақ шектері)
+    filterset_class = ParcelFilter
     # 9-АПТА: іздеу (атауы, мазмұны, алу мекенжайы)
     search_fields = ["title", "declared_contents", "pickup_address"]
-    # 9-АПТА: сұрыптау (күн, баға, мерзім, салмақ)
-    ordering_fields = ["created_at", "price", "deliver_by", "weight_kg"]
+    # A: 9-апта сұрыптау (күн, баға, мерзімдер, салмақ)
+    ordering_fields = ["created_at", "price", "pickup_from", "deliver_by", "weight_kg"]
 
     def perform_create(self, serializer):
         serializer.save(sender=self.request.user)

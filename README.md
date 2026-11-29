@@ -1,16 +1,68 @@
-# Task Manager (Django)
+# Intercity Delivery (Django)
+
+Қалааралық жолдама жеткізу платформасының backend жүйесі (Django, Django REST Framework, JWT). Жіберуші жолдаманы жариялайды, сол бағытпен баратын курьер оны алып, жеткізіп, ақы алады. Жоба 1–4 апталарда жасалған Task Manager жобасының үстіне құрылған: `tasks` қосымшасы оқу бөлігі ретінде сақталған, негізгі код `delivery` және `accounts` қосымшаларында.
 
 ## Іске қосу
+
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+python manage.py migrate
+python manage.py createsuperuser
+python setup_roles.py
+python seed_parcels.py
 python manage.py runserver
 ```
 
-## Маршруттар
+- `setup_roles.py` `admin` және `user` топтарын жасап, бар пайдаланушыларға рөл береді.
+- `seed_parcels.py` қалаларды және 20 тест жолдаманы қосады (қайталап іске қосуға болады).
+- Админ панель: http://127.0.0.1:8000/admin/
+
+Автоматты тексеру скрипттері (уақытша деректер жасап, өшіреді):
+```bash
+python check_roles.py
+python check_flow.py
+```
+
+## Қосымшалар
+
+| Қосымша | Мақсаты |
+| --- | --- |
+| `tasks` | 1–4 апта: Task Manager (оқу бөлігі) |
+| `delivery` | Жолдамалар, сапарлар, қалалар, баға ұсыныстары, жеткізулер, рұқсаттар |
+| `accounts` | Тіркелу, `me`, пайдаланушылар тізімі |
+
+## API маршруттары (қысқаша)
+
+| Әдіс | Маршрут | Сипаттама |
+| --- | --- | --- |
+| POST | `/api/auth/register/` | Тіркелу |
+| POST | `/api/auth/token/` | Кіру, `access` және `refresh` токендері |
+| POST | `/api/auth/token/refresh/` | Жаңа `access` алу |
+| GET | `/api/auth/me/` | Өз деректері (токен керек) |
+| GET | `/api/users/` | Пайдаланушылар тізімі (тек әкімші) |
+| GET | `/api/cities/` | Қалалар |
+| GET | `/api/cities/<id>/parcels/` | Қаладан шығатын жолдамалар |
+| GET, POST | `/api/parcels/` | Жолдамалар тізімі (сүзу, іздеу, сұрыптау), жолдама жасау |
+| GET, PUT, PATCH, DELETE | `/api/parcels/<id>/` | Бір жолдама |
+| POST | `/api/parcels/<id>/accept/` | Жолдаманы бірден қабылдау |
+| GET, POST | `/api/parcels/<id>/offers/` | Баға ұсыныстары |
+| POST | `/api/offers/<id>/accept/`, `/api/offers/<id>/reject/` | Ұсынысты қабылдау, қайтару |
+| GET, POST | `/api/trips/` | Сапарлар |
+| GET, PUT, PATCH, DELETE | `/api/trips/<id>/` | Бір сапар |
+| GET, POST | `/api/trips/<id>/stops/` | Сапардың аялдамалары |
+| GET | `/api/deliveries/`, `/api/deliveries/<id>/` | Жеткізулер |
+| POST | `/api/deliveries/<id>/pickup/`, `/api/deliveries/<id>/deliver/` | Жеткізу күйін өзгерту |
+
+Қателер: `400` (қате деректер), `401` (токен жоқ), `403` (рұқсат жоқ), `404` (табылмады).
+
+## Практикалық жұмыс 1
+
+Маршруттар:
 - GET /health/ → {"status": "ok"}
-- ## Практикалық жұмыс 2: URL, View, HTTP
+
+## Практикалық жұмыс 2: URL, View, HTTP
 
 Маршруттар:
 - GET / → басты бет
@@ -24,6 +76,7 @@ POST тексеру (Windows PowerShell):
 Set-Content -Path "$env:TEMP\good.json" -Value '{"name": "Aibek", "age": 19}'
 curl.exe -i -X POST http://127.0.0.1:8000/echo/ -H "Content-Type: application/json" --data "@$env:TEMP\good.json"
 ```
+
 ## Практикалық жұмыс 3: Модельдер және SQLite
 
 Модель Task: title, description, status (todo / in_progress / done), created_at.
@@ -41,6 +94,7 @@ Task.objects.create(title="...", status="todo")
 Task.objects.filter(status="done")
 Task.objects.order_by("created_at")
 ```
+
 ## Практикалық жұмыс 4: Django Admin
 
 Командалар:
@@ -75,6 +129,7 @@ Task моделінде бағандар: title, status, created_at. Сүзгі:
 - **Profile**: user (OneToOne), phone, home_city (FK), is_verified.
 - **Parcel**: sender (FK), from_city, to_city (FK), title, declared_contents, weight_kg, size, pickup_from, deliver_by, price, handover_method, pickup_fee, status.
 - **Trip**: courier (FK), from_city, to_city (FK), departure_at, free_capacity_kg, transport, status.
+- **TripStop**: trip (FK), city (FK), order, arrival_at.
 - **Offer**: parcel (FK), courier (FK), price, status.
 - **Delivery**: parcel (OneToOne), courier (FK), trip (FK), agreed_price, total_price, status.
 - **Payment**: delivery (OneToOne), payer (FK), amount, status.
@@ -91,14 +146,14 @@ erDiagram
     USER ||--o{ TRIP : "makes"
     CITY ||--o{ TRIP : "from city"
     CITY ||--o{ TRIP : "to city"
+    TRIP ||--o{ TRIP_STOP : "has stops"
+    CITY ||--o{ TRIP_STOP : "stop city"
     PARCEL ||--o{ OFFER : "receives"
     USER ||--o{ OFFER : "proposes"
     PARCEL ||--o| DELIVERY : "has"
     USER ||--o{ DELIVERY : "carries"
     TRIP |o--o{ DELIVERY : "used in"
     OFFER |o--o{ DELIVERY : "leads to"
-    DELIVERY ||--o| PAYMENT : "paid by"
-    DELIVERY ||--o{ LOCATION_PING : "tracks"
     DELIVERY ||--o| PAYMENT : "paid by"
     DELIVERY ||--o{ LOCATION_PING : "tracks"
 ```
@@ -169,6 +224,7 @@ DRF Browsable API: серверді қосып, браузерде `http://127.0
 ```bash
 pip install -r requirements.txt
 python manage.py runserver
+```
 
 ## Практикалық жұмыс 8: Байланысты модельдер және API кеңейту
 
@@ -187,10 +243,10 @@ python manage.py runserver
 Жоқ id берілсе (мысалы, `"from_city": 999`), жауап `400` және `Invalid pk "999" - object does not exist.` Жоқ сапар немесе қала адресінде `404` қайтарылады.
 
 Тексерулер: `free_capacity_kg > 0`, сапардың бастапқы және соңғы қалалары әртүрлі, аялдама нөмірі сапар ішінде бірегей, аялдама бастапқы немесе соңғы қала болмайды.
-```
+
 ## Практикалық жұмыс 9: Сүзу, іздеу, сұрыптау және пагинация
 
-`GET /api/parcels/` тізімі query-параметрлерді қабылдайды. Барлық тізімдер бетіне 5 жазбамен беріледі (`PAGE_SIZE = 5`).
+`GET /api/parcels/` тізімі query-параметрлерді қабылдайды. Барлық тізімдер бетіне 5 жазбамен беріледі (`PAGE_SIZE = 5`). Сүзгілер `delivery/filters.py` ішіндегі `ParcelFilter` класында жазылған.
 
 | Параметр | Мысал | Сипаттама |
 | --- | --- | --- |
@@ -201,7 +257,7 @@ python manage.py runserver
 | `handover_method` | `?handover_method=courier_pickup` | тапсыру тәсілі |
 | `min_price`, `max_price` | `?min_price=3000&max_price=8000` | баға диапазоны |
 | `max_weight` | `?max_weight=3` | салмақ шегі (кг) |
-| `search` | `?search=gift` | `title` және `declared_contents` өрістерінде мәтін бойынша іздеу |
+| `search` | `?search=gift` | `title`, `declared_contents`, `pickup_address` өрістерінде мәтін бойынша іздеу |
 | `ordering` | `?ordering=-price` | сұрыптау: `created_at`, `price`, `pickup_from`, `deliver_by`, `weight_kg`; `-` белгісі кему ретін береді |
 | `page` | `?page=2` | бет нөмірі (бетіне 5 жазба) |
 
@@ -224,24 +280,24 @@ python manage.py runserver
 
 `GET /api/trips/` тізімі де сүзуді (`from_city`, `to_city`, `status`, `transport`) және сұрыптауды (`departure_at`, `free_capacity_kg`, `created_at`) қолдайды.
 
-Тест деректер: `python seed_parcels.py` (20 сәлемдеме қосады, қайталап іске қосуға болады).
+Тест деректер: `python seed_parcels.py` (қалаларды және 20 сәлемдемені қосады, қайталап іске қосуға болады).
 
 Орнату: `pip install -r requirements.txt` (django-filter қосылды).
 
-## 10-практикалық жұмыс (work-10): Тіркелу және пайдаланушы деректері
+## Практикалық жұмыс 10 (work-10): Тіркелу және пайдаланушы деректері
+
 - Іске асырылған endpoint-тер:
-  - `POST /api/auth/register/` — жаңа пайдаланушыны тіркеу (`create_user` арқылы құпиясөзді хэштеу, `username` бірегейлігін тексеру).
-  - `GET /api/auth/me/` — пайдаланушы деректерін алу.
-- Postman арқылы тіркелу (`201`), қайталанған `username` қатесі (`400`), `/api/auth/me/` (`200`) және алдыңғы апталардың маршруттары тексерілді.
+  - `POST /api/auth/register/`: жаңа пайдаланушыны тіркеу (`create_user` арқылы құпиясөзді хэштеу, `username` бірегейлігін тексеру).
+  - `GET /api/auth/me/`: пайдаланушы деректерін алу.
 - Postman арқылы тіркелу (`201`), қайталанған `username` қатесі (`400`), `/api/auth/me/` (`200`) және алдыңғы апталардың маршруттары тексерілді.
 
-## 11-практикалық жұмыс (work-11): JWT авторизация және жазу операцияларын қорғау
+## Практикалық жұмыс 11 (work-11): JWT авторизация және жазу операцияларын қорғау
+
 - SimpleJWT қосылды: `POST /api/auth/token/` және `POST /api/auth/token/refresh/`.
 - Жазу операциялары (`POST`, `PUT`, `PATCH`, `DELETE`) тек токені бар пайдаланушыға рұқсат, `GET` бәріне ашық.
 - Жолдама жасағанда `Parcel.sender = request.user`, `sender` өрісі денеден қабылданбайды.
 - `GET /api/auth/me/` токен иесінің деректерін қайтарады.
 - Postman арқылы тексерілді: токен алу, 401, жолдама жасау, refresh.
-
 
 ## Рөлдер және рұқсаттар (12-апта, СРСП 3)
 
@@ -279,6 +335,8 @@ Permission-класстар `delivery/permissions.py` ішінде: `IsAdminRole
 | `owner1` сапар жасайды, `courier` токеннен алынады | 201 |
 | `owner1` `GET /api/users/` жібереді | 403 |
 | `admin1` `GET /api/users/` жібереді | 200 |
+
+Рұқсаттарды автоматты тексеру: `python check_roles.py` (19 тексеру, уақытша пайдаланушылар жасап, өшіреді).
 
 ## Қабылдау, баға ұсыныстары және жеткізу күйлері (12 Б)
 

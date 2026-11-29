@@ -1,5 +1,24 @@
+# Python
 .venv/
+venv/
 __pycache__/
+*.py[cod]
+
+# Django
 db.sqlite3
+*.sqlite3
+staticfiles/
+media/
+
+# Құпия деректер
 .env
+.env.*
+!.env.example
+
+# IDE
 .idea/
+.vscode/
+
+# ОЖ
+.DS_Store
+Thumbs.db
