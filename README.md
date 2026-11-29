@@ -395,3 +395,67 @@ python manage.py test delivery -v 2
 ```
 
 Django әр іске қосуда уақытша база жасайды, нақты деректер өзгермейді.
+
+## Іске қосу
+
+Талап: Python 3.12+, PostgreSQL 16+ (орнатылған және қосулы).
+
+1. PostgreSQL-де база мен пайдаланушы жасау (`psql -U postgres -h localhost`):
+
+```sql
+CREATE USER intercity_user WITH PASSWORD 'өз_құпиясөзің' CREATEDB;
+CREATE DATABASE intercity_db OWNER intercity_user;
+```
+
+2. Орта айнымалыларын баптау. `.env.example` файлын `.env` деп көшіріп, мәндерін толтыру (`SECRET_KEY` жасау үшін: `python -c "import secrets; print(secrets.token_urlsafe(50))"`):
+
+```bash
+copy .env.example .env
+```
+
+3. Орта мен тәуелділіктерді орнату, миграция, тест деректер:
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python manage.py migrate
+python seed_users.py
+python seed_parcels.py
+python manage.py runserver
+```
+
+- Тест аккаунттар (`seed_users.py`): `admin1` / `Admin12345!` (әкімші), `owner1` / `Owner12345!`, `other2` / `Other12345!`, `sender1` / `Sender12345!` (пайдаланушылар). Бұл тек жергілікті демонстрация үшін.
+- `seed_parcels.py` қалаларды және 20 тест жолдаманы қосады.
+- Админ панель: http://127.0.0.1:8000/admin/
+
+Автоматты тексеру:
+
+```bash
+python manage.py test delivery -v 2
+python check_roles.py
+python check_flow.py
+```
+
+## Практикалық жұмыс 14 (work-14): PostgreSQL және баптаулар
+
+- Дерекқор SQLite-тан PostgreSQL-ге көшірілді. Драйвер: `psycopg`.
+- `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS` және база байланысының деректері кодтан алынып, `.env` файлына көшірілді. `taskmanager/settings.py` оларды `python-dotenv` арқылы оқиды.
+- `.env` Git-ке түспейді (`.gitignore` ішінде). Үлгі: `.env.example` (құпиясыз).
+- Ескі `SECRET_KEY` ауыстырылды, жаңасы тек `.env` ішінде.
+
+### Орта айнымалылары
+
+| Айнымалы | Мағынасы | Мысал |
+| --- | --- | --- |
+| `SECRET_KEY` | Django құпия кілті | ұзын кездейсоқ мәтін |
+| `DEBUG` | Жөндеу режимі (өндірісте `False`) | `True` |
+| `ALLOWED_HOSTS` | Рұқсат етілген хосттар, үтірмен | `127.0.0.1,localhost` |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL базасы, пайдаланушысы, құпиясөзі | `intercity_db` |
+| `DB_HOST`, `DB_PORT` | PostgreSQL мекенжайы | `localhost`, `5432` |
+
+### Қорғау сұрақтары
+
+- **PostgreSQL мен SQLite айырмашылығы.** SQLite бір файл, серверсіз, бір пайдаланушыға лайық. PostgreSQL бөлек сервер: көп пайдаланушының бір мезгілдегі жұмысын, транзакцияларды, құқықтарды және үлкен деректі қолдайды.
+- **Орта айнымалылары не үшін.** Құпия деректі (кілт, құпиясөз) кодтан және Git-тен бөлек сақтау үшін, және әр ортада (өз компьютер, сервер, Docker) өзгеше баптау беру үшін.
+- **Неге `DEBUG` өндірісте өшірулі.** Қате кезінде Django код, баптаулар және ішкі жолдарды браузерге көрсетеді, бұл шабуылшыға ақпарат береді.
