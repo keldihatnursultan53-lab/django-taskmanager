@@ -475,3 +475,47 @@ flowchart LR
     Views --> Err["exceptions.py (бірыңғай қате форматы)"]
     Env[".env (құпия баптаулар)"] --> Settings["settings.py"]
     Settings --> DB
+
+
+## Docker арқылы іске қосу (15-апта)
+
+### Талаптар
+- Docker Desktop (Engine running күйінде)
+- Жоба түбінде `.env` файлы (`.env.example` файлынан көшіріп толтырыңыз)
+
+### Іске қосу
+```
+docker compose up --build -d
+```
+Контейнер қосылғанда миграциялар мен `collectstatic` автоматты орындалады.
+
+### Тест деректер (бірінші рет)
+```
+docker compose exec web python seed_users.py
+docker compose exec web python seed_parcels.py
+docker compose exec web python setup_roles.py
+```
+
+### Тексеру
+- API: http://127.0.0.1:8000/api/parcels/
+- Admin: http://127.0.0.1:8000/admin/
+- Тесттер: `docker compose exec web python manage.py test delivery -v 2`
+- Күй: `docker compose ps`, журнал: `docker compose logs web`
+
+### Тоқтату
+```
+docker compose down
+```
+Деректер `pgdata` көлемінде сақталады. `docker compose down -v` деректерді өшіреді.
+
+### Құрылым
+- `web`: Django + gunicorn (порт 8000)
+- `db`: PostgreSQL 16, сыртқа порт шығарылмаған; `web` оған `db` атымен қосылады (`DB_HOST=db`)
+
+### Жиі қателер
+| Қате | Шешімі |
+|---|---|
+| port is already allocated (8000) | Жергілікті `runserver` тоқтату |
+| password authentication failed | `docker compose down -v`, қайта іске қосу |
+| DisallowedHost | `.env` ішіндегі `ALLOWED_HOSTS` тексеру |
+| entrypoint қатесі (CRLF) | `Dockerfile` ішіндегі `sed` жолы мұны түзетеді |
