@@ -549,3 +549,19 @@ docker compose down
 * **Растау кодын жасыру:** `confirmation_code` өрісі `GET /api/parcels/` және `GET /api/parcels/<id>/` жауабында тек жолдама иесіне (`sender`) және әкімшіге көрінеді; курьер мен басқа пайдаланушыларға қайтарылмайды.
 * **Төлем күйі:** `DeliverySerializer` жауабына `payment_status` өрісі қосылды (төлем жасалмаса `null`, төленсе `held`, расталса `released`).
 * **Транзакциялық қорғаныс:** Төлем жасау (`pay`) және растау (`confirm`) әрекеттері `transaction.atomic()` және `select_for_update()` арқылы орындалады, қайталап төлеуге немесе қате күйде растауға `400` қайтарылады.
+
+
+## Сайт (web қосымшасы)
+
+Сайт Django шаблондары мен JavaScript (fetch) арқылы API-ды қолданады. Bootstrap 5, React жоқ.
+
+| Бет | Адрес |
+|---|---|
+| Тақта | / |
+| Кіру, Тіркелу, Профиль | /login/, /register/, /profile/ |
+| Жолдама жасау, беті, менікі | /parcels/new/, /parcels/<id>/, /my/parcels/ |
+| Сапарлар, сапар жасау | /trips/, /trips/new/ |
+| Жеткізу беті, менікі | /deliveries/<id>/, /my/deliveries/ |
+
+Токендер localStorage-та сақталады (оқу жобасы үшін). Өндірісте HttpOnly cookie қауіпсізірек.
+Пайдаланушы мәтіні бетке textContent арқылы қойылады (XSS-тен қорғау).
