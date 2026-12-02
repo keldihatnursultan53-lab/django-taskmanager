@@ -1,0 +1,196 @@
+{% extends "web/base.html" %}
+{% block title %}Жеткізу · Intercity Delivery{% endblock %}
+
+{% block content %}
+<div id="delivery"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  const id = "{{ pk }}";
+  const root = document.getElementById("delivery");
+  root.replaceChildren(loading());
+  const me = await requireLogin();
+  if (!me) return;
+  let timer = null;
+
+  async function load() {
+    clearInterval(timer);
+    const r = await apiFetch("/api/deliveries/" + id + "/");
+    if (!r.ok) {
+      root.replaceChildren(el("div", { class: "alert alert-danger" },
+        r.status === 404 || r.status === 403 ? "Жеткізу табылмады немесе оған рұқсатыңыз жоқ." : errorText(r)));
+      return;
+    }
+    const d = r.data;
+    const parcelId = d.parcel && typeof d.parcel === "object" ? d.parcel.id : d.parcel;
+    const pr = await apiFetch("/api/parcels/" + parcelId + "/");
+    const p = pr.ok ? pr.data : {};
+
+    const courierId = d.courier && typeof d.courier === "object" ? d.courier.id : d.courier;
+    const admin = isAdminUser(me);
+    const isCourier = courierId === me.id || d.courier_username === me.username;
+    const isSender = p.sender === me.id || p.sender_username === me.username;
+    const pay = d.payment_status || (d.payment && (d.payment.status || d.payment)) || null;
+
+    // --- Прогресс жолағы ---
+    const steps = ["accepted", "picked_up", "delivered", "confirmed"];
+    const current = steps.indexOf(d.status);
+    const bar = el("div", { class: "d-flex flex-wrap gap-2 mb-3" }, steps.map((s, i) =>
+      el("span", {
+        class: "badge " + (i < current ? "text-bg-success" : i === current ? "text-bg-primary" : "text-bg-light border"),
+      }, (i + 1) + ". " + L.delivery[s])
+    ));
+
+    // --- Негізгі ақпарат ---
+    const info = el("div", { class: "card shadow-sm mb-3" },
+      el("div", { class: "card-body" }, [
+        el("div", { class: "d-flex justify-content-between flex-wrap gap-2 mb-3" }, [
+          el("h1", { class: "h4 mb-0" }, "Жеткізу #" + d.id),
+          badge("delivery", d.status),
+        ]),
+        bar,
+        infoList([
+          ["Жолдама", el("a", { href: "/parcels/" + parcelId + "/" }, p.title || "Жолдама #" + parcelId)],
+          p.from_city_name ? ["Бағыт", p.from_city_name + " → " + p.to_city_name] : null,
+          ["Жіберуші", p.sender_username || p.sender],
+          ["Курьер", d.courier_username || courierId],
+          ["Келісілген баға", fmtPrice(d.agreed_price)],
+          ["Алу ақысы", fmtPrice(d.pickup_fee)],
+          ["Жалпы сома", el("strong", {}, fmtPrice(d.total_price))],
+          ["Төлем", pay ? (L.payment[pay] || pay) : "—"],
+          ["Қабылданған", fmtDate(d.accepted_at)],
+          ["Алынған", fmtDate(d.picked_up_at)],
+          ["Тапсырылған", fmtDate(d.delivered_at)],
+          ["Расталған", fmtDate(d.confirmed_at)],
+        ]),
+      ])
+    );
+
+    // --- Бір батырмалы әрекет ---
+    function actionButton(label, cls, path, okText) {
+      return el("button", {
+        class: "btn " + cls,
+        onclick: async (e) => {
+          e.target.disabled = true;
+          const r2 = await apiFetch(path, { method: "POST" });
+          if (r2.ok) { showAlert(okText, "success"); await load(); }
+          else { showAlert(errorText(r2)); e.target.disabled = false; }
+        },
+      }, label);
+    }
+
+    const actions = el("div", { class: "d-flex flex-wrap gap-2 mb-3" });
+    if ((isSender || admin) && d.status === "accepted")
+      actions.append(actionButton("💳 Төлеу (имитация)", "btn-primary", "/api/deliveries/" + id + "/pay/", "Төлем платформада сақталды."));
+    if ((isCourier || admin) && d.status === "accepted")
+      actions.append(actionButton("📦 Жолдаманы алдым", "btn-warning", "/api/deliveries/" + id + "/pickup/", "Күй: курьер жолдаманы алды."));
+    if ((isCourier || admin) && d.status === "picked_up")
+      actions.append(actionButton("✅ Тапсырдым", "btn-success", "/api/deliveries/" + id + "/deliver/", "Күй: жолдама тапсырылды."));
+
+    // --- Растау коды (тек жіберушіге көрінеді) ---
+    const codeBox = (isSender || admin) && p.confirmation_code
+      ? el("div", { class: "alert alert-success" }, [
+          "🔐 Растау коды: ",
+          el("strong", { class: "fs-4" }, p.confirmation_code),
+          " — жолдаманы алған адамға айтыңыз, ол курьерге береді.",
+        ])
+      : null;
+
+    // --- Курьер кодты енгізеді ---
+    let confirmForm = null;
+    if ((isCourier || admin) && d.status === "delivered") {
+      confirmForm = el("form", { class: "card card-body shadow-sm mb-3", novalidate: true }, [
+        el("h2", { class: "h6" }, "🔐 Алушының кодын енгізіңіз"),
+        el("div", { class: "input-group" }, [
+          el("input", { class: "form-control", name: "code", maxlength: "6", inputmode: "numeric", placeholder: "6 таңбалы код" }),
+          el("button", { class: "btn btn-success", type: "submit" }, "Растау"),
+        ]),
+      ]);
+      confirmForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const r2 = await apiFetch("/api/deliveries/" + id + "/confirm/", {
+          method: "POST",
+          body: JSON.stringify({ code: confirmForm.elements.code.value.trim() }),
+        });
+        if (r2.ok) { showAlert("Жеткізу расталды, төлем курьерге берілді.", "success"); load(); }
+        else showFieldErrors(confirmForm, r2);
+      });
+    }
+
+    // --- Курьер орнын жібереді ---
+    let locForm = null;
+    if ((isCourier || admin) && d.status === "picked_up") {
+      locForm = el("form", { class: "card card-body shadow-sm mb-3", novalidate: true }, [
+        el("h2", { class: "h6" }, "📍 Орналасуды жіберу"),
+        el("div", { class: "row g-2" }, [
+          el("div", { class: "col-6" }, [
+            el("label", { class: "form-label small" }, "Ендік (latitude)"),
+            el("input", { class: "form-control", name: "latitude", placeholder: "43.650000" }),
+          ]),
+          el("div", { class: "col-6" }, [
+            el("label", { class: "form-label small" }, "Бойлық (longitude)"),
+            el("input", { class: "form-control", name: "longitude", placeholder: "51.160000" }),
+          ]),
+        ]),
+        el("div", { class: "mt-2 d-flex gap-2" }, [
+          el("button", { class: "btn btn-outline-secondary", type: "button", onclick: useGps }, "Менің орнымды анықтау"),
+          el("button", { class: "btn btn-primary", type: "submit" }, "Жіберу"),
+        ]),
+      ]);
+      locForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const lat = Number(locForm.elements.latitude.value.replace(",", "."));
+        const lon = Number(locForm.elements.longitude.value.replace(",", "."));
+        if (Number.isNaN(lat) || Number.isNaN(lon)) { showAlert("Координатаны сан түрінде жазыңыз."); return; }
+        const r2 = await apiFetch("/api/deliveries/" + id + "/location/", {
+          method: "POST",
+          body: JSON.stringify({ latitude: lat.toFixed(6), longitude: lon.toFixed(6) }),
+        });
+        if (r2.status === 201 || r2.ok) { showAlert("Орналасу жіберілді.", "success"); loadLocation(); }
+        else showFieldErrors(locForm, r2);
+      });
+    }
+    function useGps() {
+      if (!navigator.geolocation) { showAlert("Браузер геолокацияны қолдамайды."); return; }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          locForm.elements.latitude.value = pos.coords.latitude.toFixed(6);
+          locForm.elements.longitude.value = pos.coords.longitude.toFixed(6);
+        },
+        () => showAlert("Орынды анықтау мүмкін болмады (http арқылы телефонда браузер рұқсат бермейді). Координатаны қолмен жазыңыз.", "warning")
+      );
+    }
+
+    // --- Курьердің соңғы нүктесі ---
+    const locBox = el("div", { class: "card shadow-sm mb-3" });
+    async function loadLocation() {
+      const r2 = await apiFetch("/api/deliveries/" + id + "/location/");
+      const pts = r2.ok ? asList(r2.data) : [];
+      let body;
+      if (!pts.length) {
+        body = el("p", { class: "text-muted mb-0" }, "Әзірге нүкте жоқ.");
+      } else {
+        const last = pts[0];
+        body = el("div", {}, [
+          el("p", { class: "mb-1" }, "Координата: " + last.latitude + ", " + last.longitude),
+          el("p", { class: "text-muted small mb-2" }, "Уақыты: " + fmtDate(last.recorded_at)),
+          el("a", {
+            class: "btn btn-outline-success btn-sm", target: "_blank", rel: "noopener",
+            href: "https://2gis.kz/?m=" + last.longitude + "," + last.latitude + "/16",
+          }, "🗺 2ГИС картасында ашу"),
+        ]);
+      }
+      locBox.replaceChildren(el("div", { class: "card-body" }, [el("h2", { class: "h6" }, "📍 Курьердің соңғы орны"), body]));
+    }
+
+    root.replaceChildren(...[info, codeBox, actions, confirmForm, locForm, locBox].filter(Boolean));
+    loadLocation();
+    timer = setInterval(loadLocation, 20000);
+  }
+
+  load();
+})();
+</script>
+{% endblock %}

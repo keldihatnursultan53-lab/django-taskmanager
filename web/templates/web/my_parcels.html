@@ -1,0 +1,39 @@
+{% extends "web/base.html" %}
+{% block title %}Менің жолдамаларым · Intercity Delivery{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Менің жолдамаларым</h1>
+  <a class="btn btn-primary" href="/parcels/new/">+ Жаңа жолдама</a>
+</div>
+<div id="list" class="row g-3"></div>
+<div id="pager" class="d-flex justify-content-center align-items-center gap-3 mt-4"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  const me = await requireLogin();
+  if (!me) return;
+  const list = document.getElementById("list");
+  const pager = document.getElementById("pager");
+
+  async function load(page = 1) {
+    list.replaceChildren(loading());
+    const q = buildQuery({ sender: me.id, mine: "true", ordering: "-created_at", page: page > 1 ? page : "" });
+    const r = await apiFetch("/api/parcels/" + q);
+    if (!r.ok) {
+      if (r.status === 404 && page > 1) return load(1);
+      list.replaceChildren(el("div", { class: "alert alert-danger col-12" }, errorText(r)));
+      return;
+    }
+    const items = asList(r.data);
+    list.replaceChildren(...(items.length
+      ? items.map(parcelCard)
+      : [el("div", { class: "col-12 text-center text-muted py-5" }, "Әзірге жолдама жоқ")]));
+    renderPager(pager, r.data, page, load);
+  }
+  load(1);
+})();
+</script>
+{% endblock %}

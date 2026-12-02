@@ -1,0 +1,126 @@
+{% extends "web/base.html" %}
+{% block title %}Сапарлар · Intercity Delivery{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Курьерлердің сапарлары</h1>
+  <a id="new-btn" class="btn btn-primary d-none" href="/trips/new/">+ Сапар жасау</a>
+</div>
+
+<form id="filter-form" class="card card-body shadow-sm mb-4">
+  <div class="row g-2">
+    <div class="col-6 col-md-3">
+      <label class="form-label small">Қайдан</label>
+      <select class="form-select" name="from_city"></select>
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label small">Қайда</label>
+      <select class="form-select" name="to_city"></select>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small">Күйі</label>
+      <select class="form-select" name="status">
+        <option value="planned" selected>Жоспарда</option>
+        <option value="">Барлығы</option>
+        <option value="completed">Аяқталды</option>
+        <option value="cancelled">Бас тартылды</option>
+      </select>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small">Көлік</label>
+      <select class="form-select" name="transport">
+        <option value="">Барлығы</option>
+        <option value="car">Көлік</option>
+        <option value="bus">Автобус</option>
+        <option value="train">Пойыз</option>
+        <option value="plane">Ұшақ</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small">Сұрыптау</label>
+      <select class="form-select" name="ordering">
+        <option value="departure_at">Шығуы: ертерек</option>
+        <option value="-free_capacity_kg">Сыйымдылығы: үлкені</option>
+        <option value="-created_at">Жаңасы бірінші</option>
+      </select>
+    </div>
+    <div class="col-12 d-flex align-items-center gap-3">
+      <button class="btn btn-primary" type="submit">Іздеу</button>
+      <button class="btn btn-outline-secondary" type="reset">Тазалау</button>
+      <div id="mine-box" class="form-check d-none">
+        <input class="form-check-input" type="checkbox" name="mine" id="mine">
+        <label class="form-check-label" for="mine">Тек менің сапарларым</label>
+      </div>
+    </div>
+  </div>
+</form>
+
+<div id="list" class="row g-3"></div>
+<div id="pager" class="d-flex justify-content-center align-items-center gap-3 mt-4"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  const me = await getMe();
+  const f = document.getElementById("filter-form");
+  const list = document.getElementById("list");
+  const pager = document.getElementById("pager");
+
+  await fillCities(f.elements.from_city, "Барлығы");
+  await fillCities(f.elements.to_city, "Барлығы");
+  if (me) {
+    document.getElementById("mine-box").classList.remove("d-none");
+    document.getElementById("new-btn").classList.remove("d-none");
+  }
+
+  function tripCard(t) {
+    const stops = (t.stops || []).slice().sort((a, b) => a.order - b.order).map((s) => s.city_name || s.city);
+    const route = [t.from_city_name || t.from_city, ...stops, t.to_city_name || t.to_city].join(" → ");
+    return el("div", { class: "col-md-6" },
+      el("div", { class: "card h-100 shadow-sm" },
+        el("div", { class: "card-body" }, [
+          el("div", { class: "d-flex justify-content-between gap-2 mb-2" }, [
+            el("h5", { class: "card-title mb-0" }, route),
+            badge("trip", t.status),
+          ]),
+          el("p", { class: "mb-1" }, "🕒 Шығу: " + fmtDate(t.departure_at)),
+          el("p", { class: "mb-1" }, "🚗 " + (L.transport[t.transport] || t.transport) + " · бос сыйымдылық: " + t.free_capacity_kg + " кг"),
+          el("p", { class: "text-muted small mb-0" }, "Курьер: " + (t.courier_username || t.courier)),
+        ])
+      )
+    );
+  }
+
+  async function load(page = 1) {
+    list.replaceChildren(loading());
+    const mine = !!me && f.elements.mine.checked;
+    const q = buildQuery({
+      from_city: f.elements.from_city.value,
+      to_city: f.elements.to_city.value,
+      status: f.elements.status.value,
+      transport: f.elements.transport.value,
+      ordering: f.elements.ordering.value,
+      courier: mine ? me.id : "",
+      mine: mine ? "true" : "",
+      page: page > 1 ? page : "",
+    });
+    const r = await apiFetch("/api/trips/" + q);
+    if (!r.ok) {
+      if (r.status === 404 && page > 1) return load(1);
+      list.replaceChildren(el("div", { class: "alert alert-danger col-12" }, errorText(r)));
+      return;
+    }
+    const items = asList(r.data);
+    list.replaceChildren(...(items.length
+      ? items.map(tripCard)
+      : [el("div", { class: "col-12 text-center text-muted py-5" }, "Әзірге сапар жоқ")]));
+    renderPager(pager, r.data, page, load);
+  }
+
+  f.addEventListener("submit", (e) => { e.preventDefault(); load(1); });
+  f.addEventListener("reset", () => setTimeout(() => load(1)));
+  load(1);
+})();
+</script>
+{% endblock %}

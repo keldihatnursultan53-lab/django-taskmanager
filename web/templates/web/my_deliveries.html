@@ -1,0 +1,62 @@
+{% extends "web/base.html" %}
+{% block title %}Менің жеткізулерім · Intercity Delivery{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">Менің жеткізулерім</h1>
+<div id="list" class="list-group shadow-sm"></div>
+<div id="pager" class="d-flex justify-content-center align-items-center gap-3 mt-4"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  const me = await requireLogin();
+  if (!me) return;
+  const list = document.getElementById("list");
+  const pager = document.getElementById("pager");
+
+  async function load(page = 1) {
+    list.replaceChildren(loading());
+    const r = await apiFetch("/api/deliveries/" + buildQuery({ page: page > 1 ? page : "" }));
+    if (!r.ok) {
+      if (r.status === 404 && page > 1) return load(1);
+      list.replaceChildren(el("div", { class: "alert alert-danger" }, errorText(r)));
+      return;
+    }
+    const items = asList(r.data);
+    if (!items.length) {
+      list.replaceChildren(el("div", { class: "list-group-item text-center text-muted py-5" }, "Әзірге жеткізу жоқ"));
+      renderPager(pager, r.data, page, load);
+      return;
+    }
+    // әр жеткізудің жолдамасын қатар жүктейміз
+    await Promise.all(items.map(async (d) => {
+      const pid = d.parcel && typeof d.parcel === "object" ? d.parcel.id : d.parcel;
+      d._pid = pid;
+      const pr = await apiFetch("/api/parcels/" + pid + "/");
+      d._p = pr.ok ? pr.data : null;
+    }));
+    list.replaceChildren(...items.map((d) => {
+      const courierId = d.courier && typeof d.courier === "object" ? d.courier.id : d.courier;
+      const asCourier = courierId === me.id || d.courier_username === me.username;
+      const p = d._p;
+      return el("a", { class: "list-group-item list-group-item-action", href: "/deliveries/" + d.id + "/" }, [
+        el("div", { class: "d-flex justify-content-between align-items-start gap-2" }, [
+          el("div", {}, [
+            el("div", { class: "fw-semibold" }, p ? p.title : "Жолдама #" + d._pid),
+            el("div", { class: "text-muted small" }, p ? (p.from_city_name || p.from_city) + " → " + (p.to_city_name || p.to_city) : ""),
+            el("div", { class: "small" }, "Жалпы сома: " + fmtPrice(d.total_price)),
+          ]),
+          el("div", { class: "text-end" }, [
+            badge("delivery", d.status),
+            el("div", { class: "small mt-1 text-muted" }, asCourier ? "Рөлім: курьер" : "Рөлім: жіберуші"),
+          ]),
+        ]),
+      ]);
+    }));
+    renderPager(pager, r.data, page, load);
+  }
+  load(1);
+})();
+</script>
+{% endblock %}

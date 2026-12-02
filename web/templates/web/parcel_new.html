@@ -1,0 +1,134 @@
+{% extends "web/base.html" %}
+{% block title %}Жолдама жасау · Intercity Delivery{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">Жаңа жолдама</h1>
+<form id="parcel-form" class="card card-body shadow-sm" novalidate>
+  <div class="row g-3">
+    <div class="col-md-6">
+      <label class="form-label">Қайдан</label>
+      <select class="form-select" name="from_city"></select>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label">Қайда</label>
+      <select class="form-select" name="to_city"></select>
+    </div>
+    <div class="col-12">
+      <label class="form-label">Атауы</label>
+      <input class="form-control" name="title" maxlength="200" placeholder="Мысалы: Құжаттар қапшығы">
+    </div>
+    <div class="col-12">
+      <label class="form-label">Ішінде не бар (мазмұны)</label>
+      <textarea class="form-control" name="declared_contents" rows="2"></textarea>
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label">Салмағы, кг</label>
+      <input class="form-control" type="number" name="weight_kg" step="0.01" min="0.01" max="30">
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label">Өлшемі</label>
+      <select class="form-select" name="size">
+        <option value="S">S (кіші)</option>
+        <option value="M">M (орташа)</option>
+        <option value="L">L (үлкен)</option>
+      </select>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label">Бағасы, ₸</label>
+      <input class="form-control" type="number" name="price" step="0.01" min="0.01">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label">Алу уақыты</label>
+      <input class="form-control" type="datetime-local" name="pickup_from">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label">Жеткізу мерзімі</label>
+      <input class="form-control" type="datetime-local" name="deliver_by">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label">Тапсыру тәсілі</label>
+      <select class="form-select" name="handover_method">
+        <option value="sender_dropoff">Мен курьерге өзім апарамын</option>
+        <option value="courier_pickup">Курьер менен өзі алып кетеді (қосымша ақы)</option>
+      </select>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label">Алушының телефоны (міндетті емес)</label>
+      <input class="form-control" name="recipient_phone" maxlength="20" placeholder="+7 7xx xxx xx xx">
+    </div>
+    <div id="pickup-box" class="col-12 d-none">
+      <div class="row g-3">
+        <div class="col-md-8">
+          <label class="form-label">Алу мекенжайы</label>
+          <input class="form-control" name="pickup_address" maxlength="255">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Алу ақысы, ₸</label>
+          <input class="form-control" type="number" name="pickup_fee" step="0.01" min="0" value="0">
+        </div>
+      </div>
+    </div>
+    <div class="col-12">
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" name="allow_offers" id="allow_offers" checked>
+        <label class="form-check-label" for="allow_offers">Курьерлер өз бағасын ұсына алады</label>
+      </div>
+      <div class="form-check mt-2">
+        <input class="form-check-input" type="checkbox" name="is_declaration_confirmed" id="decl">
+        <label class="form-check-label" for="decl">Жолдамада тыйым салынған зат жоқ екенін растаймын</label>
+      </div>
+    </div>
+    <div class="col-12">
+      <button class="btn btn-primary" type="submit">Жолдама жариялау</button>
+    </div>
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  const me = await requireLogin();
+  if (!me) return;
+  const f = document.getElementById("parcel-form");
+  await fillCities(f.elements.from_city, "Таңдаңыз");
+  await fillCities(f.elements.to_city, "Таңдаңыз");
+
+  f.elements.handover_method.addEventListener("change", () => {
+    document.getElementById("pickup-box").classList.toggle("d-none", f.elements.handover_method.value !== "courier_pickup");
+  });
+
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearFieldErrors(f);
+    const btn = f.querySelector("button[type=submit]");
+    btn.disabled = true;
+    const body = {
+      from_city: f.elements.from_city.value || null,
+      to_city: f.elements.to_city.value || null,
+      title: f.elements.title.value.trim(),
+      declared_contents: f.elements.declared_contents.value.trim(),
+      weight_kg: f.elements.weight_kg.value,
+      size: f.elements.size.value,
+      pickup_from: toIso(f.elements.pickup_from.value),
+      deliver_by: toIso(f.elements.deliver_by.value),
+      price: f.elements.price.value,
+      allow_offers: f.elements.allow_offers.checked,
+      handover_method: f.elements.handover_method.value,
+      is_declaration_confirmed: f.elements.is_declaration_confirmed.checked,
+    };
+    if (body.handover_method === "courier_pickup") {
+      body.pickup_address = f.elements.pickup_address.value.trim();
+      body.pickup_fee = f.elements.pickup_fee.value || "0";
+    }
+    const phone = f.elements.recipient_phone.value.trim();
+    if (phone) body.recipient_phone = phone;
+
+    const r = await apiFetch("/api/parcels/", { method: "POST", body: JSON.stringify(body) });
+    if (r.status === 201) { location.href = "/parcels/" + r.data.id + "/"; return; }
+    showFieldErrors(f, r);
+    btn.disabled = false;
+  });
+})();
+</script>
+{% endblock %}

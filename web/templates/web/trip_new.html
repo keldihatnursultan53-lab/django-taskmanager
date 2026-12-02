@@ -1,0 +1,111 @@
+{% extends "web/base.html" %}
+{% block title %}Сапар жасау · Intercity Delivery{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">Жаңа сапар</h1>
+
+<form id="trip-form" class="card card-body shadow-sm" novalidate>
+  <div class="row g-3">
+    <div class="col-md-6">
+      <label class="form-label">Қайдан</label>
+      <select class="form-select" name="from_city"></select>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label">Қайда</label>
+      <select class="form-select" name="to_city"></select>
+    </div>
+    <div class="col-md-4">
+      <label class="form-label">Шығу уақыты</label>
+      <input class="form-control" type="datetime-local" name="departure_at">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label">Бос сыйымдылық, кг</label>
+      <input class="form-control" type="number" name="free_capacity_kg" step="0.01" min="0.01">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label">Көлік</label>
+      <select class="form-select" name="transport">
+        <option value="car">Көлік</option>
+        <option value="bus">Автобус</option>
+        <option value="train">Пойыз</option>
+        <option value="plane">Ұшақ</option>
+      </select>
+    </div>
+    <div class="col-12">
+      <button class="btn btn-primary" type="submit">Сапарды жасау</button>
+    </div>
+  </div>
+</form>
+
+<div id="stops-card" class="card card-body shadow-sm d-none">
+  <h2 class="h5">Сапар жасалды ✅</h2>
+  <p class="text-muted" id="trip-summary"></p>
+  <h3 class="h6">Жол бойындағы аялдамалар (міндетті емес)</h3>
+  <ul class="list-group mb-3" id="stops-list"></ul>
+  <form id="stop-form" novalidate>
+    <div class="row g-2 align-items-end">
+      <div class="col-md-5">
+        <label class="form-label small">Аялдама қаласы</label>
+        <select class="form-select" name="city"></select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small">Келу уақыты (міндетті емес)</label>
+        <input class="form-control" type="datetime-local" name="arrival_at">
+      </div>
+      <div class="col-md-3">
+        <button class="btn btn-outline-primary w-100" type="submit">+ Қосу</button>
+      </div>
+    </div>
+  </form>
+  <a class="btn btn-success mt-3 align-self-start" href="/trips/">Дайын, сапарларға өту</a>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  const me = await requireLogin();
+  if (!me) return;
+  const f = document.getElementById("trip-form");
+  const sf = document.getElementById("stop-form");
+  await fillCities(f.elements.from_city, "Таңдаңыз");
+  await fillCities(f.elements.to_city, "Таңдаңыз");
+  await fillCities(sf.elements.city, "Таңдаңыз");
+
+  let tripId = null;
+  let stopCount = 0;
+
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearFieldErrors(f);
+    const body = {
+      from_city: f.elements.from_city.value || null,
+      to_city: f.elements.to_city.value || null,
+      departure_at: toIso(f.elements.departure_at.value),
+      free_capacity_kg: f.elements.free_capacity_kg.value,
+      transport: f.elements.transport.value,
+    };
+    const r = await apiFetch("/api/trips/", { method: "POST", body: JSON.stringify(body) });
+    if (r.status !== 201) { showFieldErrors(f, r); return; }
+    tripId = r.data.id;
+    f.classList.add("d-none");
+    document.getElementById("stops-card").classList.remove("d-none");
+    document.getElementById("trip-summary").textContent =
+      (r.data.from_city_name || "") + " → " + (r.data.to_city_name || "") + ", шығу: " + fmtDate(r.data.departure_at);
+  });
+
+  sf.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearFieldErrors(sf);
+    const body = { city: sf.elements.city.value || null, order: stopCount + 1 };
+    if (sf.elements.arrival_at.value) body.arrival_at = toIso(sf.elements.arrival_at.value);
+    const r = await apiFetch("/api/trips/" + tripId + "/stops/", { method: "POST", body: JSON.stringify(body) });
+    if (r.status !== 201) { showFieldErrors(sf, r); return; }
+    stopCount += 1;
+    const cityName = r.data.city_name || sf.elements.city.selectedOptions[0].text;
+    document.getElementById("stops-list").append(el("li", { class: "list-group-item" }, stopCount + ". " + cityName));
+    sf.reset();
+  });
+})();
+</script>
+{% endblock %}
