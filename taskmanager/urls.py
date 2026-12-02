@@ -14,5 +14,7 @@ urlpatterns = [
     path('api/users/', UserListView.as_view(), name='user_list'),  # 12-АПТА
     path('api/auth/', include('accounts.urls')),
     path('api/', include('delivery.urls')),
+    path('', include('web.urls')),
+    path('', include('tasks.urls')),
     path('', include('tasks.urls')),
 ]

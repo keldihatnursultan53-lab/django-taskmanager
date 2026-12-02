@@ -1,0 +1,91 @@
+{% extends "web/base.html" %}
+{% block title %}Тақта · Intercity Delivery{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">Жолдамалар тақтасы</h1>
+
+<form id="filter-form" class="card card-body shadow-sm mb-4">
+  <div class="row g-2">
+    <div class="col-6 col-md-3">
+      <label class="form-label small">Қайдан</label>
+      <select class="form-select" name="from_city"></select>
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label small">Қайда</label>
+      <select class="form-select" name="to_city"></select>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small">Күйі</label>
+      <select class="form-select" name="status">
+        <option value="open" selected>Ашық</option>
+        <option value="">Барлығы</option>
+        <option value="assigned">Курьер табылды</option>
+        <option value="in_transit">Жолда</option>
+        <option value="delivered">Жеткізілді</option>
+      </select>
+    </div>
+    <div class="col-6 col-md-4">
+      <label class="form-label small">Іздеу</label>
+      <input class="form-control" name="search" placeholder="Атауы, мазмұны...">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label small">Сұрыптау</label>
+      <select class="form-select" name="ordering">
+        <option value="-created_at">Жаңасы бірінші</option>
+        <option value="price">Баға: арзаннан қымбатқа</option>
+        <option value="-price">Баға: қымбаттан арзанға</option>
+        <option value="deliver_by">Мерзімі: жақыны бірінші</option>
+      </select>
+    </div>
+    <div class="col-md-6 d-flex align-items-end gap-2">
+      <button class="btn btn-primary" type="submit">Іздеу</button>
+      <button class="btn btn-outline-secondary" type="reset">Тазалау</button>
+    </div>
+  </div>
+</form>
+
+<div id="list" class="row g-3"></div>
+<div id="pager" class="d-flex justify-content-center align-items-center gap-3 mt-4"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  const f = document.getElementById("filter-form");
+  const list = document.getElementById("list");
+  const pager = document.getElementById("pager");
+
+  await fillCities(f.elements.from_city, "Барлығы");
+  await fillCities(f.elements.to_city, "Барлығы");
+
+  async function load(page = 1) {
+    list.replaceChildren(loading());
+    const q = buildQuery({
+      from_city: f.elements.from_city.value,
+      to_city: f.elements.to_city.value,
+      status: f.elements.status.value,
+      search: f.elements.search.value.trim(),
+      ordering: f.elements.ordering.value,
+      page: page > 1 ? page : "",
+    });
+    const r = await apiFetch("/api/parcels/" + q);
+    if (!r.ok) {
+      if (r.status === 404 && page > 1) return load(1);
+      list.replaceChildren(el("div", { class: "alert alert-danger col-12" }, errorText(r)));
+      return;
+    }
+    const items = asList(r.data);
+    if (!items.length) {
+      list.replaceChildren(el("div", { class: "col-12 text-center text-muted py-5" }, "Әзірге жолдама жоқ"));
+    } else {
+      list.replaceChildren(...items.map(parcelCard));
+    }
+    renderPager(pager, r.data, page, load);
+  }
+
+  f.addEventListener("submit", (e) => { e.preventDefault(); load(1); });
+  f.addEventListener("reset", () => setTimeout(() => load(1)));
+  load(1);
+})();
+</script>
+{% endblock %}

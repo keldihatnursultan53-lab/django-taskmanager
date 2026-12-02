@@ -1,0 +1,31 @@
+{% extends "web/base.html" %}
+{% block title %}Профиль · Intercity Delivery{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">Профиль</h1>
+<div class="card shadow-sm">
+  <div class="card-body" id="profile-box"></div>
+</div>
+<button class="btn btn-outline-danger mt-3" id="logout-btn">Шығу</button>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  const me = await requireLogin();
+  if (!me) return;
+  const labels = {
+    id: "ID", username: "Логин", email: "Email", first_name: "Аты", last_name: "Тегі",
+    role: "Рөлі", is_admin: "Әкімші", date_joined: "Тіркелген күні",
+  };
+  const rows = Object.entries(labels)
+    .filter(([k]) => me[k] !== undefined && me[k] !== "")
+    .map(([k, name]) => [
+      name,
+      typeof me[k] === "boolean" ? (me[k] ? "Иә" : "Жоқ") : (k === "date_joined" ? fmtDate(me[k]) : me[k]),
+    ]);
+  document.getElementById("profile-box").replaceChildren(infoList(rows));
+  document.getElementById("logout-btn").addEventListener("click", () => { Auth.clear(); location.href = "/"; });
+})();
+</script>
+{% endblock %}
