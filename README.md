@@ -519,3 +519,16 @@ docker compose down
 | password authentication failed | `docker compose down -v`, қайта іске қосу |
 | DisallowedHost | `.env` ішіндегі `ALLOWED_HOSTS` тексеру |
 | entrypoint қатесі (CRLF) | `Dockerfile` ішіндегі `sed` жолы мұны түзетеді |
+
+
+## Сайт үшін API толықтырулары
+
+| Өзгеріс | Сипаттама |
+| --- | --- |
+| `GET /api/cities/` | Бет-бетке бөлінбейді, барлық қала бір жауапта (тізім) |
+| `GET /api/parcels/?mine=true` | Тек өз жолдамаларым (токен керек, токенсіз тізім бос) |
+| `GET /api/parcels/?sender=<id>` | Жіберуші бойынша сүзу |
+| `GET /api/trips/?mine=true` | Тек өз сапарларым (токен керек, токенсіз тізім бос) |
+| `GET /api/trips/?courier=<id>` | Курьер бойынша сүзу |
+| `GET /api/offers/` | Курьер өз ұсыныстарын көреді (әкімші бәрін). Сүзгі: `status`, `parcel`. Сұрыптау: `created_at`, `price`. Токен керек (401) |
+| `GET /api/auth/me/` | Жауапқа `is_admin` қосылды |

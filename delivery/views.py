@@ -10,7 +10,7 @@ from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnl
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .filters import ParcelFilter  # A
+from .filters import ParcelFilter, TripFilter  # A, сайт үшін API
 from .models import City, Delivery, Offer, Parcel, Trip, TripStop
 from .permissions import IsOwnerOrAdmin, ParcelOpenOrAdmin, TripStopOwnerOrAdmin, is_admin
 from .serializers import (
@@ -29,6 +29,7 @@ class ParcelListCreateView(generics.ListCreateAPIView):
     permission_classes = [IsAuthenticatedOrReadOnly]
 
     # A: 9-апта сүзгілері (қала, күй, өлшем, тапсыру тәсілі, баға және салмақ шектері)
+    # Сайт үшін API: sender және mine сүзгілері қосылды
     filterset_class = ParcelFilter
     # 9-АПТА: іздеу (атауы, мазмұны, алу мекенжайы)
     search_fields = ["title", "declared_contents", "pickup_address"]
@@ -50,6 +51,8 @@ class ParcelDetailView(generics.RetrieveUpdateDestroyAPIView):
 class CityListView(generics.ListAPIView):
     queryset = City.objects.all()
     serializer_class = CitySerializer
+    # Сайт үшін API: қалалар бет-бетке бөлінбейді, формада тізім толық шығады
+    pagination_class = None
 
 
 class CityParcelListView(generics.ListAPIView):
@@ -66,7 +69,8 @@ class TripListCreateView(generics.ListCreateAPIView):
     permission_classes = [IsAuthenticatedOrReadOnly]
 
     # 9-АПТА: сапарларға да сүзу мен сұрыптау
-    filterset_fields = ["from_city", "to_city", "status", "transport"]
+    # Сайт үшін API: courier және mine сүзгілері қосылды (TripFilter)
+    filterset_class = TripFilter
     ordering_fields = ["departure_at", "free_capacity_kg", "created_at"]
 
     # 12-АПТА: сапар иесі (курьер) токеннен алынады
@@ -179,6 +183,23 @@ class ParcelOfferListCreateView(generics.ListCreateAPIView):
         if Offer.objects.filter(parcel=parcel, courier=user, status=Offer.Status.PENDING).exists():
             raise ValidationError({"detail": "Бұл жолдамаға сіздің күтіп тұрған ұсынысыңыз бар."})
         serializer.save(parcel=parcel, courier=user)
+
+
+class OfferListView(generics.ListAPIView):
+    """Сайт үшін API: курьер өзінің барлық ұсыныстарын көреді (әкімші бәрін)."""
+
+    serializer_class = OfferSerializer
+    permission_classes = [IsAuthenticated]
+    # ?status=pending, ?parcel=5 сүзгілері және ?ordering=-created_at сұрыптауы
+    filterset_fields = ["status", "parcel"]
+    ordering_fields = ["created_at", "price"]
+
+    def get_queryset(self):
+        user = self.request.user
+        queryset = Offer.objects.select_related("parcel", "courier").order_by("-created_at")
+        if is_admin(user):
+            return queryset
+        return queryset.filter(courier=user)
 
 
 class OfferAcceptView(APIView):

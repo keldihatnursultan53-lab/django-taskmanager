@@ -12,6 +12,7 @@ urlpatterns = [
     path("parcels/<int:pk>/accept/", views.ParcelAcceptView.as_view(), name="parcel-accept"),
     path("parcels/<int:pk>/offers/", views.ParcelOfferListCreateView.as_view(), name="parcel-offers"),
     # Баға ұсыныстары
+    path("offers/", views.OfferListView.as_view(), name="offer-list"),
     path("offers/<int:pk>/accept/", views.OfferAcceptView.as_view(), name="offer-accept"),
     path("offers/<int:pk>/reject/", views.OfferRejectView.as_view(), name="offer-reject"),
     # Сапарлар
