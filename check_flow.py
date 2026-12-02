@@ -9,7 +9,7 @@ django.setup()
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
-from delivery.models import City, Offer, Parcel
+from delivery.models import City, Offer, Parcel, Payment
 
 User = get_user_model()
 PASSWORD = "Test12345!"
@@ -149,15 +149,45 @@ try:
     check("Басқа адам: pickup", 403, other.post(delivery_url + "pickup/"))
     check("Жіберуші: pickup", 403, sender.post(delivery_url + "pickup/"))
     check("Курьер: pickup алдында deliver", 400, courier.post(delivery_url + "deliver/"))
+
+    # --- Е: 13Б төлем, растау және орналасу ---
+    print("\nЕ. 13Б төлем имитациясы және курьер орналасуы")
+    pay_resp = sender.post(delivery_url + "pay/")
+    check("Жіберуші: төлем жасау (held)", 201, pay_resp)
+    check_true("Төлем күйі held", pay_resp.data["status"] == Payment.Status.HELD)
+
+    parcel_p3 = Parcel.objects.get(pk=p3)
+    code = parcel_p3.confirmation_code
+    check_true("6 таңбалы код жасалды", len(code) == 6 and code.isdigit())
+    check_true("Код жіберушіге көрінеді", sender.get(f"/api/parcels/{p3}/").data.get("confirmation_code") == code)
+    check_true("Код курьерге көрінбейді", "confirmation_code" not in courier.get(f"/api/parcels/{p3}/").data)
+
+    loc_url = delivery_url + "location/"
+    check("picked_up алдында орналасу жазу", 400, courier.post(loc_url, {"latitude": "43.65", "longitude": "51.16"}, format="json"))
+
     response = courier.post(delivery_url + "pickup/")
     check("Курьер: pickup", 200, response)
     check_true("Жеткізу күйі picked_up", response.data["status"] == "picked_up")
     check_true("Жолдама күйі in_transit", Parcel.objects.get(pk=p3).status == "in_transit")
     check("Курьер: екінші рет pickup", 400, courier.post(delivery_url + "pickup/"))
+
+    check("Бөтен адам: орналасу жазу", 403, other.post(loc_url, {"latitude": "43.65", "longitude": "51.16"}, format="json"))
+    loc_post = courier.post(loc_url, {"latitude": "43.650000", "longitude": "51.160000"}, format="json")
+    check("Курьер: орналасу жазу", 201, loc_post)
+    loc_get = sender.get(loc_url)
+    check("Жіберуші: орналасу нүктелерін көру", 200, loc_get)
+    check_true("Кемінде 1 нүкте қайтты", len(loc_get.data) >= 1)
+
     response = courier.post(delivery_url + "deliver/")
     check("Курьер: deliver", 200, response)
     check_true("Жеткізу күйі delivered", response.data["status"] == "delivered")
     check_true("Жолдама күйі delivered", Parcel.objects.get(pk=p3).status == "delivered")
+
+    check("Қате кодпен растау", 400, courier.post(delivery_url + "confirm/", {"code": "000000"}, format="json"))
+    confirm_resp = courier.post(delivery_url + "confirm/", {"code": code}, format="json")
+    check("Дұрыс кодпен растау", 200, confirm_resp)
+    check_true("Жеткізу күйі confirmed", confirm_resp.data["status"] == "confirmed")
+    check_true("Төлем күйі released", Payment.objects.get(delivery_id=accepted.data["id"]).status == Payment.Status.RELEASED)
 
     print("\nД. Жеткізулерді көру")
     response = sender.get("/api/deliveries/")

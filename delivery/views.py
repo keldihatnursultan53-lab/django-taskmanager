@@ -1,3 +1,4 @@
+import secrets
 from decimal import Decimal
 
 from django.db import transaction
@@ -11,16 +12,21 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .filters import ParcelFilter, TripFilter  # A, сайт үшін API
-from .models import City, Delivery, Offer, Parcel, Trip, TripStop
+from .models import City, Delivery, Offer, Parcel, Payment, Trip, TripStop
 from .permissions import IsOwnerOrAdmin, ParcelOpenOrAdmin, TripStopOwnerOrAdmin, is_admin
 from .serializers import (
     CitySerializer,
     DeliverySerializer,
+    LocationPingSerializer,
     OfferSerializer,
     ParcelSerializer,
+    PaymentSerializer,
     TripSerializer,
     TripStopSerializer,
 )
+
+# 13Б: GET /api/deliveries/<id>/location/ ең көбі осынша соңғы нүктені қайтарады
+LOCATION_LIMIT = 20
 
 
 class ParcelListCreateView(generics.ListCreateAPIView):
@@ -132,7 +138,8 @@ def create_delivery(parcel, courier, agreed_price, offer=None):
 
 def visible_deliveries(user):
     """Әкімші бәрін, қалғандар тек өз жеткізулерін көреді (курьер не жіберуші ретінде)."""
-    queryset = Delivery.objects.select_related("parcel").order_by("-accepted_at")
+    # 13Б: payment қосылды, сериализатор төлем күйін қосымша сұраныссыз алады
+    queryset = Delivery.objects.select_related("parcel", "payment").order_by("-accepted_at")
     if is_admin(user):
         return queryset
     return queryset.filter(Q(courier=user) | Q(parcel__sender=user))
@@ -301,3 +308,95 @@ class DeliveryDeliverView(DeliveryStatusView):
     new_status = Delivery.Status.DELIVERED
     new_parcel_status = Parcel.Status.DELIVERED
     time_field = "delivered_at"
+
+
+# ---------------------------------------------------------------------------
+# 13Б: төлем имитациясы (кепілдік төлем) және курьер орналасуы
+# ---------------------------------------------------------------------------
+
+
+def generate_confirmation_code():
+    """6 таңбалы кездейсоқ код (secrets: болжау қиын), мысалы '048215'."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+class DeliveryPayView(APIView):
+    """Жіберуші (не әкімші) төлейді: ақша платформада ұсталады (held), код жасалады."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            # select_for_update: екі адам бір мезгілде төлемесін деп жолды құлыптайды
+            delivery = get_object_or_404(Delivery.objects.select_for_update(), pk=pk)
+            parcel = delivery.parcel
+            if not (is_admin(request.user) or parcel.sender_id == request.user.id):
+                raise PermissionDenied("Төлемді тек жолдама иесі немесе әкімші жасай алады.")
+            if delivery.status != Delivery.Status.ACCEPTED:
+                raise ValidationError({"detail": "Төлем тек жеткізу accepted күйінде болғанда жасалады."})
+            if Payment.objects.filter(delivery=delivery).exists():
+                raise ValidationError({"detail": "Бұл жеткізу бұрын төленген."})
+            payment = Payment.objects.create(
+                delivery=delivery,
+                payer_id=parcel.sender_id,
+                amount=delivery.total_price,
+                status=Payment.Status.HELD,
+                held_at=timezone.now(),
+            )
+            parcel.confirmation_code = generate_confirmation_code()
+            parcel.save(update_fields=["confirmation_code"])
+        return Response(PaymentSerializer(payment).data, status=status.HTTP_201_CREATED)
+
+
+class DeliveryConfirmView(APIView):
+    """Курьер алушының айтқан кодын жібереді: жеткізу confirmed, төлем released болады."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        data = request.data if hasattr(request.data, "get") else {}
+        code = str(data.get("code", "")).strip()
+        with transaction.atomic():
+            delivery = get_object_or_404(Delivery.objects.select_for_update(), pk=pk)
+            if not (is_admin(request.user) or delivery.courier_id == request.user.id):
+                raise PermissionDenied("Жеткізуді тек сол курьер немесе әкімші растай алады.")
+            if delivery.status != Delivery.Status.DELIVERED:
+                raise ValidationError({"detail": "Растау үшін жеткізу күйі 'delivered' болуы керек."})
+            payment = Payment.objects.select_for_update().filter(delivery=delivery).first()
+            if payment is None or payment.status != Payment.Status.HELD:
+                raise ValidationError({"detail": "Төлем ұсталмаған (held емес), растауға болмайды."})
+            expected = delivery.parcel.confirmation_code
+            # compare_digest: кодты салыстыру уақыты бірдей болу үшін (байтқа айналдырамыз)
+            if not code or not secrets.compare_digest(code.encode(), expected.encode()):
+                raise ValidationError({"detail": "Растау коды дұрыс емес."})
+            now = timezone.now()
+            delivery.status = Delivery.Status.CONFIRMED
+            delivery.confirmed_at = now
+            delivery.save(update_fields=["status", "confirmed_at"])
+            payment.status = Payment.Status.RELEASED
+            payment.released_at = now
+            payment.save(update_fields=["status", "released_at"])
+        return Response(DeliverySerializer(delivery).data)
+
+
+class DeliveryLocationView(APIView):
+    """GET: қатысушылар соңғы нүктелерді көреді. POST: курьер өз орнын жібереді."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        # visible_deliveries бөтен адамға жеткізуді көрсетпейді, сондықтан 404 шығады
+        delivery = get_object_or_404(visible_deliveries(request.user), pk=pk)
+        pings = delivery.pings.all()[:LOCATION_LIMIT]  # ең жаңасы бірінші (-recorded_at)
+        return Response(LocationPingSerializer(pings, many=True).data)
+
+    def post(self, request, pk):
+        delivery = get_object_or_404(Delivery, pk=pk)
+        if not (is_admin(request.user) or delivery.courier_id == request.user.id):
+            raise PermissionDenied("Орналасуды тек сол курьер немесе әкімші жібере алады.")
+        if delivery.status != Delivery.Status.PICKED_UP:
+            raise ValidationError({"detail": "Орналасуды тек жеткізу 'picked_up' күйінде жіберуге болады."})
+        serializer = LocationPingSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        ping = serializer.save(delivery=delivery)
+        return Response(LocationPingSerializer(ping).data, status=status.HTTP_201_CREATED)

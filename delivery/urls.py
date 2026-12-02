@@ -24,4 +24,8 @@ urlpatterns = [
     path("deliveries/<int:pk>/", views.DeliveryDetailView.as_view(), name="delivery-detail"),
     path("deliveries/<int:pk>/pickup/", views.DeliveryPickupView.as_view(), name="delivery-pickup"),
     path("deliveries/<int:pk>/deliver/", views.DeliveryDeliverView.as_view(), name="delivery-deliver"),
+    # 13Б: төлем имитациясы және курьер орналасуы
+    path("deliveries/<int:pk>/pay/", views.DeliveryPayView.as_view(), name="delivery-pay"),
+    path("deliveries/<int:pk>/confirm/", views.DeliveryConfirmView.as_view(), name="delivery-confirm"),
+    path("deliveries/<int:pk>/location/", views.DeliveryLocationView.as_view(), name="delivery-location"),
 ]

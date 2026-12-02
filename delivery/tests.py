@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from .models import City, Delivery, Offer, Parcel, Trip
+from .models import City, Delivery, LocationPing, Offer, Parcel, Payment, Trip
 
 User = get_user_model()
 
@@ -75,6 +75,17 @@ class ApiTestBase(APITestCase):
             free_capacity_kg=Decimal("10"),
             transport="car",
         )
+
+    def make_assigned_delivery(self, courier=None):
+        """Төлем жасауға дайын (accepted күйіндегі) жеткізу жасайды."""
+        parcel = self.make_parcel()
+        assigned_courier = courier or self.courier
+        self.client.force_authenticate(user=assigned_courier)
+        response = self.client.post(f"/api/parcels/{parcel.id}/accept/")
+        self.assertEqual(response.status_code, 201)
+        parcel.refresh_from_db()
+        delivery = Delivery.objects.get(pk=response.data["id"])
+        return parcel, delivery
 
     def post_parcel(self, user=None, **overrides):
         """Берілген пайдаланушы атынан жолдама жасайды."""
@@ -351,3 +362,157 @@ class AuthTests(ApiTestBase):
             format="json",
         )
         self.assertEqual(response.status_code, 400)
+
+
+class PaymentAndLocationTests(ApiTestBase):
+    def test_pay_creates_held_payment_and_6_digit_code(self):
+        parcel, delivery = self.make_assigned_delivery()
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.post(f"/api/deliveries/{delivery.id}/pay/")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["status"], Payment.Status.HELD)
+        self.assertEqual(Decimal(response.data["amount"]), delivery.total_price)
+
+        parcel.refresh_from_db()
+        self.assertEqual(len(parcel.confirmation_code), 6)
+        self.assertTrue(parcel.confirmation_code.isdigit())
+
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.payment.status, Payment.Status.HELD)
+
+        delivery_resp = self.client.get(f"/api/deliveries/{delivery.id}/")
+        self.assertEqual(delivery_resp.status_code, 200)
+        self.assertEqual(delivery_resp.data["payment_status"], Payment.Status.HELD)
+
+    def test_cannot_pay_twice(self):
+        _, delivery = self.make_assigned_delivery()
+        url = f"/api/deliveries/{delivery.id}/pay/"
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(self.client.post(url).status_code, 201)
+        self.assertEqual(self.client.post(url).status_code, 400)
+
+    def test_stranger_cannot_pay(self):
+        _, delivery = self.make_assigned_delivery()
+        self.client.force_authenticate(user=self.other)
+        response = self.client.post(f"/api/deliveries/{delivery.id}/pay/")
+        self.assertEqual(response.status_code, 403)
+
+    def test_confirmation_code_visible_only_to_owner_and_admin(self):
+        parcel, delivery = self.make_assigned_delivery()
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(self.client.post(f"/api/deliveries/{delivery.id}/pay/").status_code, 201)
+
+        parcel.refresh_from_db()
+        self.assertTrue(parcel.confirmation_code)
+
+        # Иесі көреді
+        owner_resp = self.client.get(f"/api/parcels/{parcel.id}/")
+        self.assertEqual(owner_resp.status_code, 200)
+        self.assertEqual(owner_resp.data.get("confirmation_code"), parcel.confirmation_code)
+
+        # Әкімші көреді
+        self.client.force_authenticate(user=self.admin)
+        admin_resp = self.client.get(f"/api/parcels/{parcel.id}/")
+        self.assertEqual(admin_resp.data.get("confirmation_code"), parcel.confirmation_code)
+
+        # Курьер және бөтен адам көрмейді
+        for user in (self.courier, self.other):
+            self.client.force_authenticate(user=user)
+            resp = self.client.get(f"/api/parcels/{parcel.id}/")
+            self.assertNotIn("confirmation_code", resp.data)
+
+    def test_confirm_with_valid_code_releases_payment_and_confirms_delivery(self):
+        parcel, delivery = self.make_assigned_delivery()
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(self.client.post(f"/api/deliveries/{delivery.id}/pay/").status_code, 201)
+        parcel.refresh_from_db()
+        code = parcel.confirmation_code
+
+        self.client.force_authenticate(user=self.courier)
+        base = f"/api/deliveries/{delivery.id}/"
+        self.assertEqual(self.client.post(base + "pickup/").status_code, 200)
+        self.assertEqual(self.client.post(base + "deliver/").status_code, 200)
+
+        confirm_resp = self.client.post(base + "confirm/", {"code": code}, format="json")
+        self.assertEqual(confirm_resp.status_code, 200)
+        self.assertEqual(confirm_resp.data["status"], Delivery.Status.CONFIRMED)
+        self.assertEqual(confirm_resp.data["payment_status"], Payment.Status.RELEASED)
+
+        payment = Payment.objects.get(delivery=delivery)
+        self.assertEqual(payment.status, Payment.Status.RELEASED)
+        self.assertIsNotNone(payment.released_at)
+
+    def test_confirm_with_wrong_code_returns_400(self):
+        parcel, delivery = self.make_assigned_delivery()
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(self.client.post(f"/api/deliveries/{delivery.id}/pay/").status_code, 201)
+        parcel.refresh_from_db()
+        wrong_code = "000000" if parcel.confirmation_code != "000000" else "111111"
+
+        self.client.force_authenticate(user=self.courier)
+        base = f"/api/deliveries/{delivery.id}/"
+        self.assertEqual(self.client.post(base + "pickup/").status_code, 200)
+        self.assertEqual(self.client.post(base + "deliver/").status_code, 200)
+
+        resp = self.client.post(base + "confirm/", {"code": wrong_code}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_confirm_before_delivered_returns_400(self):
+        _, delivery = self.make_assigned_delivery()
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(self.client.post(f"/api/deliveries/{delivery.id}/pay/").status_code, 201)
+
+        self.client.force_authenticate(user=self.courier)
+        resp = self.client.post(f"/api/deliveries/{delivery.id}/confirm/", {"code": "123456"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_non_courier_cannot_confirm_delivery(self):
+        _, delivery = self.make_assigned_delivery()
+        self.client.force_authenticate(user=self.other)
+        resp = self.client.post(f"/api/deliveries/{delivery.id}/confirm/", {"code": "123456"}, format="json")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_location_post_and_get_permissions_and_validation(self):
+        _, delivery = self.make_assigned_delivery()
+        loc_url = f"/api/deliveries/{delivery.id}/location/"
+
+        # Әлі picked_up емес кезде POST -> 400
+        self.client.force_authenticate(user=self.courier)
+        self.assertEqual(
+            self.client.post(loc_url, {"latitude": "43.65", "longitude": "51.16"}, format="json").status_code,
+            400,
+        )
+
+        # picked_up күйіне өту
+        self.assertEqual(self.client.post(f"/api/deliveries/{delivery.id}/pickup/").status_code, 200)
+
+        # Бөтен адам POST жасай алмайды -> 403
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(
+            self.client.post(loc_url, {"latitude": "43.65", "longitude": "51.16"}, format="json").status_code,
+            403,
+        )
+
+        # Дұрыс емес координат -> 400
+        self.client.force_authenticate(user=self.courier)
+        self.assertEqual(
+            self.client.post(loc_url, {"latitude": "120.0", "longitude": "51.16"}, format="json").status_code,
+            400,
+        )
+
+        # Дұрыс координаттар жазу -> 201
+        r1 = self.client.post(loc_url, {"latitude": "43.650000", "longitude": "51.160000"}, format="json")
+        r2 = self.client.post(loc_url, {"latitude": "43.700000", "longitude": "51.200000"}, format="json")
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r2.status_code, 201)
+        self.assertEqual(LocationPing.objects.filter(delivery=delivery).count(), 2)
+
+        # Қатысушы (owner және courier) GET арқылы нүктелерді көреді
+        self.client.force_authenticate(user=self.owner)
+        get_resp = self.client.get(loc_url)
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertEqual(len(get_resp.data), 2)
+
+        # Бөтен адам GET жасағанда жеткізу көрінбейді -> 404
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(self.client.get(loc_url).status_code, 404)

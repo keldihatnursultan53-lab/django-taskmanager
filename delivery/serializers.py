@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
-from .models import City, Delivery, Offer, Parcel, Trip, TripStop
+from .models import City, Delivery, LocationPing, Offer, Parcel, Payment, Trip, TripStop
+from .permissions import is_admin
 
 MAX_WEIGHT_KG = 30
 
@@ -39,12 +40,31 @@ class ParcelSerializer(serializers.ModelSerializer):
             "pickup_fee",
             "is_declaration_confirmed",
             "status",
+            "confirmation_code",  # 13Б: растау коды, тек иесіне және әкімшіге көрінеді
             "created_at",
         ]
-        read_only_fields = ["id", "sender", "status", "created_at"]
+        read_only_fields = ["id", "sender", "status", "confirmation_code", "created_at"]
         extra_kwargs = {
             "is_declaration_confirmed": {"required": True},
         }
+
+    # 13Б: растау коды жауаптан алынып тасталады, егер сұраушы жолдама иесі не әкімші болмаса
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        can_see_code = False
+        if user and user.is_authenticated:
+            if instance.sender_id == user.id:
+                can_see_code = True
+            else:
+                # әкімшіні тексеру базаға сұраныс жасайды, сондықтан нәтижені бір рет есте сақтаймыз
+                if not hasattr(self, "_requester_is_admin"):
+                    self._requester_is_admin = is_admin(user)
+                can_see_code = self._requester_is_admin
+        if not can_see_code:
+            data.pop("confirmation_code", None)
+        return data
 
     # 13: 1-ереже, салмақ 0-ден үлкен және MAX_WEIGHT_KG-дан аспайды
     def validate_weight_kg(self, value):
@@ -158,6 +178,8 @@ class OfferSerializer(serializers.ModelSerializer):
 class DeliverySerializer(serializers.ModelSerializer):
     parcel_title = serializers.CharField(source="parcel.title", read_only=True)
     courier_username = serializers.CharField(source="courier.username", read_only=True)
+    # 13Б: сайт төлем күйін көру үшін (төлем жоқ болса null)
+    payment_status = serializers.SerializerMethodField()
 
     class Meta:
         model = Delivery
@@ -173,6 +195,7 @@ class DeliverySerializer(serializers.ModelSerializer):
             "pickup_fee",
             "total_price",
             "status",
+            "payment_status",
             "accepted_at",
             "picked_up_at",
             "delivered_at",
@@ -180,3 +203,34 @@ class DeliverySerializer(serializers.ModelSerializer):
             "comment",
         ]
         read_only_fields = fields
+
+    def get_payment_status(self, obj):
+        # Төлем жасалмаған болса, getattr None қайтарады
+        payment = getattr(obj, "payment", None)
+        return payment.status if payment else None
+
+
+# 13Б: төлем имитациясы, барлық өріс тек оқуға арналған
+class PaymentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Payment
+        fields = ["id", "delivery", "payer", "amount", "status", "created_at", "held_at", "released_at"]
+        read_only_fields = fields
+
+
+# 13Б: курьер орналасуы. Курьер тек latitude және longitude жібереді
+class LocationPingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LocationPing
+        fields = ["id", "delivery", "latitude", "longitude", "recorded_at"]
+        read_only_fields = ["id", "delivery", "recorded_at"]
+
+    def validate_latitude(self, value):
+        if value < -90 or value > 90:
+            raise serializers.ValidationError("Ендік -90 мен 90 аралығында болуы керек.")
+        return value
+
+    def validate_longitude(self, value):
+        if value < -180 or value > 180:
+            raise serializers.ValidationError("Бойлық -180 мен 180 аралығында болуы керек.")
+        return value
